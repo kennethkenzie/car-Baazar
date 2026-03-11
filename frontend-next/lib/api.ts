@@ -22,6 +22,23 @@ async function parseApiResponse(res: Response) {
 }
 
 const wait = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL;
+
+function requireApiBaseUrl() {
+  if (!apiBaseUrl) {
+    throw new Error("NEXT_PUBLIC_API_URL is not configured.");
+  }
+
+  return apiBaseUrl;
+}
+
+function getAuthToken() {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  return window.localStorage.getItem("marketplace_auth_token");
+}
 
 const sortVehicles = (items: Vehicle[], sort: VehicleFilters["sort"]) => {
   switch (sort) {
@@ -39,6 +56,10 @@ const sortVehicles = (items: Vehicle[], sort: VehicleFilters["sort"]) => {
 };
 
 export async function getVehiclesReal(filters: VehicleFilters = {}) {
+  if (!apiBaseUrl) {
+    return getVehicles(filters);
+  }
+
   const queryParams = new URLSearchParams();
   if (filters.page) queryParams.set("page", String(filters.page));
   if (filters.perPage) queryParams.set("per_page", String(filters.perPage));
@@ -51,12 +72,20 @@ export async function getVehiclesReal(filters: VehicleFilters = {}) {
   if (filters.postcode) queryParams.set("postcode", filters.postcode);
   if (filters.sort) queryParams.set("sort", filters.sort);
 
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles?${queryParams.toString()}`, {
+  const res = await fetch(`${apiBaseUrl}/vehicles?${queryParams.toString()}`, {
     cache: "no-store",
   });
   const data = await parseApiResponse(res);
   if (!res.ok) throw new Error(data.message || "Failed to load vehicles");
-  return data as { data: Vehicle[]; meta: { totalCount: number; currentPage: number; totalPages: number } };
+  return {
+    data: (data.data || []) as Vehicle[],
+    meta: {
+      total: data.meta?.totalCount ?? 0,
+      page: data.meta?.currentPage ?? filters.page ?? 1,
+      perPage: filters.perPage ?? 12,
+      lastPage: data.meta?.totalPages ?? 1,
+    }
+  };
 }
 
 export async function getVehicles(filters: VehicleFilters = {}) {
@@ -108,7 +137,12 @@ export async function getSimilarVehicles(slug: string) {
 }
 
 export async function getVehicleReal(id: string | number) {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles/${id}`, {
+  if (!apiBaseUrl) {
+    await wait();
+    return vehicles.find((v) => String(v.id) === String(id) || v.slug === String(id)) ?? null;
+  }
+
+  const res = await fetch(`${apiBaseUrl}/vehicles/${id}`, {
     cache: "no-store",
   });
   if (res.status === 404) return null;
@@ -118,7 +152,12 @@ export async function getVehicleReal(id: string | number) {
 }
 
 export async function getSimilarVehiclesReal(id: string | number, type: VehicleType) {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles?type=${type}&per_page=4`, {
+  if (!apiBaseUrl) {
+    await wait(300);
+    return vehicles.filter((v) => String(v.id) !== String(id) && v.type === type).slice(0, 4);
+  }
+
+  const res = await fetch(`${apiBaseUrl}/vehicles?type=${type}&per_page=4`, {
     cache: "no-store",
   });
   const data = await parseApiResponse(res);
@@ -127,8 +166,8 @@ export async function getSimilarVehiclesReal(id: string | number, type: VehicleT
 }
 
 export async function getDealers() {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -171,8 +210,8 @@ export async function createSellMyCarLead(payload: Record<string, string>) {
 }
 
 export async function getDealerEnquiries() {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/enquiries`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/enquiries`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -182,8 +221,8 @@ export async function getDealerEnquiries() {
 }
 
 export async function getDealerVehicles() {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles?status=all`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/vehicles?status=all`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -205,8 +244,16 @@ export async function getDashboardKpis(dealerId = "d1") {
 }
 
 export async function getDashboardSummary() {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dashboard/summary`, {
+  if (!apiBaseUrl) {
+    const kpis = await getDashboardKpis();
+    return {
+      ...kpis,
+      recentEnquiries: enquiries.slice(0, 5),
+    };
+  }
+
+  const token = getAuthToken();
+  const res = await fetch(`${apiBaseUrl}/dashboard/summary`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -232,7 +279,15 @@ export async function getAdminSummary() {
 }
 
 export async function getDatabaseHealth(): Promise<HealthResponse> {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/health`, {
+  if (!apiBaseUrl) {
+    return {
+      status: "degraded",
+      database: "disconnected",
+      details: "NEXT_PUBLIC_API_URL is not configured.",
+    };
+  }
+
+  const res = await fetch(`${apiBaseUrl}/health`, {
     cache: "no-store",
   });
 
@@ -245,8 +300,8 @@ export async function getDatabaseHealth(): Promise<HealthResponse> {
 }
 
 export async function createDealerReal(formData: FormData) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers/me`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers/me`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -266,8 +321,8 @@ export async function createDealerReal(formData: FormData) {
 }
 
 export async function getMyDealerReal() {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers/me`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers/me`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
@@ -284,8 +339,8 @@ export async function getMyDealerReal() {
 }
 
 export async function updateMyDealerReal(formData: FormData) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers/me`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers/me`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -305,8 +360,8 @@ export async function updateMyDealerReal(formData: FormData) {
 }
 
 export async function createVehicleReal(formData: FormData) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/vehicles`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -326,8 +381,8 @@ export async function createVehicleReal(formData: FormData) {
 }
 
 export async function deleteVehicleReal(id: string | number) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles/${id}`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/vehicles/${id}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -337,8 +392,8 @@ export async function deleteVehicleReal(id: string | number) {
 }
 
 export async function publishVehicleReal(id: string | number) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles/${id}/publish`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/vehicles/${id}/publish`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -348,8 +403,8 @@ export async function publishVehicleReal(id: string | number) {
 }
 
 export async function archiveVehicleReal(id: string | number) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vehicles/${id}/archive`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/vehicles/${id}/archive`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -358,7 +413,7 @@ export async function archiveVehicleReal(id: string | number) {
   return data;
 }
 export async function loginReal(credentials: Record<string, string>) {
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/login`, {
+  const res = await fetch(`${requireApiBaseUrl()}/auth/login`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json"
@@ -378,8 +433,8 @@ export async function loginReal(credentials: Record<string, string>) {
  * USER MANAGEMENT
  */
 export async function getUsers() {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/users`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/users`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await parseApiResponse(res);
@@ -388,8 +443,8 @@ export async function getUsers() {
 }
 
 export async function createUser(data: any) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/users`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/users`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -403,8 +458,8 @@ export async function createUser(data: any) {
 }
 
 export async function deleteUser(id: number | string) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/users/${id}`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/users/${id}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -417,8 +472,8 @@ export async function deleteUser(id: number | string) {
  * DEALER MANAGEMENT
  */
 export async function adminCreateDealer(formData: FormData) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
@@ -429,8 +484,8 @@ export async function adminCreateDealer(formData: FormData) {
 }
 
 export async function updateDealerReal(slug: string, formData: FormData) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers/${slug}`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers/${slug}`, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
@@ -441,8 +496,8 @@ export async function updateDealerReal(slug: string, formData: FormData) {
 }
 
 export async function deleteDealerReal(slug: string) {
-  const token = localStorage.getItem("marketplace_auth_token");
-  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/dealers/${slug}`, {
+  const token = getAuthToken();
+  const res = await fetch(`${requireApiBaseUrl()}/dealers/${slug}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${token}` },
   });
