@@ -12,7 +12,7 @@ export default async function VehicleDetailPage({ params }: { params: { slug: st
   const similar = await getSimilarVehiclesReal(params.slug, vehicle.type);
   const features = Array.isArray(vehicle.features)
     ? vehicle.features
-    : vehicle.features.split(/\r?\n/).map((feature) => feature.trim()).filter(Boolean);
+    : (vehicle.features || "").split(/\r?\n/).map((feature: string) => feature.trim()).filter(Boolean);
 
   return (
     <div className="bg-[#f8fafc] min-h-screen pt-28 pb-32">
